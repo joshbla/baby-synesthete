@@ -1,0 +1,16 @@
+[project]
+name = "baby-synesthete"
+version = "0.1.0"
+description = "Audio in, visuals out. A small conditional diffusion model that generates abstract art from sound."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "torchaudio",
+    "numpy",
+    "pillow",
+    "matplotlib",
+]
+
+[tool.uv]
+package = false
