@@ -3,6 +3,7 @@ DDPM training loop + diffusion utilities.
 """
 
 import os
+import random
 import time
 
 import numpy as np
@@ -128,15 +129,15 @@ def save_preview(model, sched, device, step, out_dir):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-import random  # noqa: E402 (used by _get_preview_params)
 
 DEFAULTS = dict(
-    steps=15_000,
-    batch_size=32,
+    steps=5000,
+    batch_size=16,
     lr=2e-4,
     T=500,
-    save_every=5000,
-    sample_every=1000,
+    dataset_size=4096,
+    save_every=2500,
+    sample_every=500,
     out_dir="outputs",
 )
 
@@ -160,37 +161,42 @@ def train(**kw):
     n_params = sum(p.numel() for p in model.parameters())
     print(f"Parameters: {n_params:,}")
 
-    loader = DataLoader(BabySynestheteDataset(), batch_size=cfg["batch_size"], num_workers=0)
-    it = iter(loader)
+    dataset = BabySynestheteDataset(size=cfg["dataset_size"])
+    loader = DataLoader(dataset, batch_size=cfg["batch_size"], shuffle=True, drop_last=True)
 
     model.train()
     t0 = time.time()
-    for step in range(1, cfg["steps"] + 1):
-        spec, x0 = next(it)
-        spec, x0 = spec.to(device), x0.to(device)
-        x0 = x0 * 2 - 1  # [0,1] → [-1,1]
+    step = 0
+    while step < cfg["steps"]:
+        for spec, x0 in loader:
+            step += 1
+            if step > cfg["steps"]:
+                break
 
-        t = torch.randint(0, cfg["T"], (x0.shape[0],))
-        x_noisy, noise = q_sample(x0, t, sched)
-        pred = model(x_noisy, spec, t.to(device))
-        loss = torch.nn.functional.mse_loss(pred, noise.to(device))
+            spec, x0 = spec.to(device), x0.to(device)
+            x0 = x0 * 2 - 1  # [0,1] → [-1,1]
 
-        opt.zero_grad()
-        loss.backward()
-        opt.step()
+            t = torch.randint(0, cfg["T"], (x0.shape[0],))
+            x_noisy, noise = q_sample(x0, t, sched)
+            pred = model(x_noisy, spec, t.to(device))
+            loss = torch.nn.functional.mse_loss(pred, noise.to(device))
 
-        if step % 100 == 0 or step == 1:
-            elapsed = time.time() - t0
-            rate = step / elapsed
-            eta = (cfg["steps"] - step) / rate if rate > 0 else 0
-            print(f"[{step:>6}/{cfg['steps']}]  loss={loss.item():.4f}  "
-                  f"{rate:.1f} it/s  ETA {eta/60:.0f}m")
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
 
-        if step % cfg["sample_every"] == 0:
-            save_preview(model, sched, device, step, out_dir)
+            if step % 100 == 0 or step == 1:
+                elapsed = time.time() - t0
+                rate = step / elapsed
+                eta = (cfg["steps"] - step) / rate if rate > 0 else 0
+                print(f"[{step:>6}/{cfg['steps']}]  loss={loss.item():.4f}  "
+                      f"{rate:.1f} it/s  ETA {eta/60:.0f}m")
 
-        if step % cfg["save_every"] == 0:
-            torch.save(model.state_dict(), os.path.join(out_dir, f"model_{step}.pt"))
+            if step % cfg["sample_every"] == 0:
+                save_preview(model, sched, device, step, out_dir)
+
+            if step % cfg["save_every"] == 0:
+                torch.save(model.state_dict(), os.path.join(out_dir, f"model_{step}.pt"))
 
     torch.save(model.state_dict(), os.path.join(out_dir, "model_final.pt"))
     print(f"\nDone — model saved to {out_dir}/model_final.pt")

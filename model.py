@@ -43,7 +43,7 @@ class ResBlock(nn.Module):
 
 
 class UNet(nn.Module):
-    def __init__(self, in_ch=4, out_ch=3, base=64, t_dim=256):
+    def __init__(self, in_ch=4, out_ch=3, base=32, t_dim=256):
         super().__init__()
 
         self.t_embed = nn.Sequential(

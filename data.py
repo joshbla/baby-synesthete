@@ -9,7 +9,7 @@ import random
 import torch
 import torch.nn.functional as F
 import torchaudio.transforms as T
-from torch.utils.data import IterableDataset
+from torch.utils.data import Dataset
 
 SAMPLE_RATE = 16000
 IMG_SIZE = 64
@@ -72,9 +72,13 @@ def generate_clip(params, duration=DURATION, sr=SAMPLE_RATE):
 # Spectrogram
 # ---------------------------------------------------------------------------
 
+_mel_cache = {}
+
 def compute_spectrogram(waveform, sr=SAMPLE_RATE, n_mels=IMG_SIZE, target_w=IMG_SIZE):
-    mel = T.MelSpectrogram(sample_rate=sr, n_fft=1024, hop_length=256, n_mels=n_mels)
-    spec = mel(waveform)  # (1, n_mels, time)
+    key = (sr, n_mels)
+    if key not in _mel_cache:
+        _mel_cache[key] = T.MelSpectrogram(sample_rate=sr, n_fft=1024, hop_length=256, n_mels=n_mels)
+    spec = _mel_cache[key](waveform)  # (1, n_mels, time)
     spec = torch.log(spec + 1e-8)
     spec = spec - spec.min()
     mx = spec.max()
@@ -180,17 +184,28 @@ def random_params():
     return {"freq": freq, "wave_type": wave_type, "amplitude": amplitude, "harmonics": harmonics}
 
 
-class BabySynestheteDataset(IterableDataset):
-    """Infinite stream of (spectrogram, image) pairs."""
+class BabySynestheteDataset(torch.utils.data.Dataset):
+    """Pre-generated dataset cached in memory for fast training."""
 
-    def __init__(self, img_size=IMG_SIZE, sr=SAMPLE_RATE):
-        self.img_size = img_size
-        self.sr = sr
-
-    def __iter__(self):
-        while True:
+    def __init__(self, size=4096, img_size=IMG_SIZE, sr=SAMPLE_RATE):
+        self.specs = []
+        self.images = []
+        print(f"Generating {size} training pairs...")
+        for i in range(size):
             params = random_params()
             audio = generate_clip(params)
-            spec = compute_spectrogram(audio, self.sr, self.img_size, self.img_size)
-            image = render_visual(params, self.img_size)
-            yield spec, image
+            spec = compute_spectrogram(audio, sr, img_size, img_size)
+            image = render_visual(params, img_size)
+            self.specs.append(spec)
+            self.images.append(image)
+            if (i + 1) % 500 == 0:
+                print(f"  {i + 1}/{size}")
+        self.specs = torch.stack(self.specs)
+        self.images = torch.stack(self.images)
+        print(f"Dataset ready — {self.specs.shape[0]} pairs cached")
+
+    def __len__(self):
+        return self.specs.shape[0]
+
+    def __getitem__(self, idx):
+        return self.specs[idx], self.images[idx]
